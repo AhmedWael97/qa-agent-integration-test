@@ -15,8 +15,8 @@ jobs:
           QA_KEY: ${{ secrets.QA_AGENT_KEY }}
         run: |
           set -euo pipefail
-          BODY=$(jq -n --argjson p 10 --arg b "$GITHUB_REF_NAME" --arg c "$GITHUB_SHA" --arg u "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            '{project_id: $p, meta: {branch: $b, commit: $c, pipeline_url: $u}}')
+          BODY=$(jq -n --argjson p 10 --argjson s 1 --arg b "$GITHUB_REF_NAME" --arg c "$GITHUB_SHA" --arg u "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            '{project_id: $p, suite_id: $s, meta: {branch: $b, commit: $c, pipeline_url: $u}}')
           ID=$(curl -sf -X POST "$QA_URL/ci/v1/runs" -H "Authorization: Bearer $QA_KEY" \
             -H "Content-Type: application/json" -d "$BODY" | jq -r .batch_id)
           echo "QA Agent batch $ID started"
