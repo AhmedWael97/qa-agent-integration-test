@@ -1,0 +1,52 @@
+name: QA Agent tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+  pull-requests: write   # lets the job comment its result on the pull request (uses the built-in GITHUB_TOKEN)
+jobs:
+  qa-agent:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run QA Agent tests
+        env:
+          QA_URL: https://qa-api.138-68-225-142.sslip.io
+          QA_KEY: ${{ secrets.QA_AGENT_KEY }}
+        run: |
+          set -euo pipefail
+          BODY=$(jq -n --argjson p 10 --arg b "$GITHUB_REF_NAME" --arg c "$GITHUB_SHA" --arg u "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            '{project_id: $p, meta: {branch: $b, commit: $c, pipeline_url: $u}}')
+          ID=$(curl -sf -X POST "$QA_URL/ci/v1/runs" -H "Authorization: Bearer $QA_KEY" \
+            -H "Content-Type: application/json" -d "$BODY" | jq -r .batch_id)
+          echo "QA Agent batch $ID started"
+          while true; do   # wait for the result (each call waits up to 60s)
+            R=$(curl -sf "$QA_URL/ci/v1/batches/$ID?wait=60" -H "Authorization: Bearer $QA_KEY")
+            S=$(echo "$R" | jq -r .status)
+            if [ "$S" = "passed" ] || [ "$S" = "failed" ]; then break; fi
+          done
+          curl -sf "$QA_URL/ci/v1/batches/$ID/junit" -H "Authorization: Bearer $QA_KEY" -o qa-results.xml || true
+          curl -sf "$QA_URL/ci/v1/batches/$ID/summary.md" -H "Authorization: Bearer $QA_KEY" -o qa-summary.md || echo "QA Agent result: see $QA_URL" > qa-summary.md
+          echo "$R" | jq -r '"QA Agent: \(.passed)/\(.total) passed - \(.url)"'
+          [ "$S" = "passed" ]   # fail the build when a test fails
+      - name: Show the result on the run page
+        if: always()
+        run: cat qa-summary.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Comment the result on the pull request
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.existsSync('qa-summary.md') ? fs.readFileSync('qa-summary.md', 'utf8') : 'QA Agent did not return a result.';
+            const { data } = await github.rest.issues.listComments({ ...context.repo, issue_number: context.issue.number });
+            const mine = data.find((c) => c.body && c.body.includes('<!-- qa-agent-summary -->'));
+            if (mine) await github.rest.issues.updateComment({ ...context.repo, comment_id: mine.id, body });
+            else await github.rest.issues.createComment({ ...context.repo, issue_number: context.issue.number, body });
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-results
+          path: |
+            qa-results.xml
+            qa-summary.md
